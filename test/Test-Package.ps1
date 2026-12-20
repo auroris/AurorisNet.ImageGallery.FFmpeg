@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.4
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
@@ -43,24 +43,32 @@ foreach ($file in $expected) {
 
 $ffmpeg = Join-Path $tools 'ffmpeg.exe'
 $ffprobe = Join-Path $tools 'ffprobe.exe'
-foreach ($sample in Get-ChildItem -File -LiteralPath "$PSScriptRoot/samples") {
-    $source = $sample.FullName
-    $metadata = & $ffprobe -v error -select_streams V:0 -show_entries 'stream=width,height,duration:format=duration' -of json -i $source | ConvertFrom-Json
-    if ($metadata.streams.Count -ne 1 -or $metadata.streams[0].width -le 0) { throw "Cannot probe $sample" }
-    $start = if ($sample.BaseName -eq 'h264') { 10 } else { 0 }
-    $preview = "$testDir/$($sample.BaseName)-preview.mp4"
-    $icon = "$testDir/$($sample.BaseName)-icon.png"
-    & $ffmpeg -v error -nostdin -abort_on empty_output -ss $start -i $source -map 0:V:0 -t 15 -an `
-        -vf 'scale=260:-2' -c:v libx264 -pix_fmt yuv420p -b:v 60k -f mp4 $preview
-    & $ffmpeg -v error -nostdin -abort_on empty_output -i $source -map 0:V:0 `
-        -vf 'trim=end_frame=10,scale=100:-1,reverse' -frames:v 1 -c:v png -f image2 -update 1 $icon
-    $streams = (& $ffprobe -v error -show_entries 'stream=codec_name,width,height,pix_fmt' -of json $preview | ConvertFrom-Json).streams
-    if ($streams.Count -ne 1 -or $streams[0].codec_name -ne 'h264' -or $streams[0].pix_fmt -ne 'yuv420p' -or $streams[0].width -ne 260) {
-        throw "Unexpected preview for $sample"
+# Windows looks for a tool's libraries in the tool's folder, then in the system folders, then along PATH. With PATH cut
+# down to the system folder, a library that the package lacks cannot be found in some other program's folder.
+$path = $env:PATH
+$env:PATH = Join-Path $env:SystemRoot 'System32'
+try {
+    foreach ($sample in Get-ChildItem -File -LiteralPath "$PSScriptRoot/samples") {
+        $source = $sample.FullName
+        $metadata = & $ffprobe -v error -select_streams V:0 -show_entries 'stream=width,height,duration:format=duration' -of json -i $source | ConvertFrom-Json
+        if ($metadata.streams.Count -ne 1 -or $metadata.streams[0].width -le 0) { throw "Cannot probe $sample" }
+        $start = if ($sample.BaseName -eq 'h264') { 10 } else { 0 }
+        $preview = "$testDir/$($sample.BaseName)-preview.mp4"
+        $icon = "$testDir/$($sample.BaseName)-icon.png"
+        & $ffmpeg -v error -nostdin -abort_on empty_output -ss $start -i $source -map 0:V:0 -t 15 -an `
+            -vf 'scale=260:-2' -c:v libx264 -pix_fmt yuv420p -b:v 60k -f mp4 $preview
+        & $ffmpeg -v error -nostdin -abort_on empty_output -i $source -map 0:V:0 `
+            -vf 'trim=end_frame=10,scale=100:-1,reverse' -frames:v 1 -c:v png -f image2 -update 1 $icon
+        $streams = (& $ffprobe -v error -show_entries 'stream=codec_name,width,height,pix_fmt' -of json $preview | ConvertFrom-Json).streams
+        if ($streams.Count -ne 1 -or $streams[0].codec_name -ne 'h264' -or $streams[0].pix_fmt -ne 'yuv420p' -or $streams[0].width -ne 260) {
+            throw "Unexpected preview for $sample"
+        }
+        if ($sample.BaseName -eq 'hevc' -and $streams[0].height -le $streams[0].width) { throw 'Lost portrait rotation' }
+        $bytes = [IO.File]::ReadAllBytes($icon)
+        if ($bytes.Length -lt 24 -or [Convert]::ToHexString($bytes,0,8) -ne '89504E470D0A1A0A' -or
+            [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes, 16)) -ne 100) { throw "Unexpected PNG icon for $sample" }
+        Write-Host "Passed $($sample.Name)"
     }
-    if ($sample.BaseName -eq 'hevc' -and $streams[0].height -le $streams[0].width) { throw 'Lost portrait rotation' }
-    $bytes = [IO.File]::ReadAllBytes($icon)
-    if ($bytes.Length -lt 24 -or [Convert]::ToHexString($bytes,0,8) -ne '89504E470D0A1A0A' -or
-        [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes, 16)) -ne 100) { throw "Unexpected PNG icon for $sample" }
-    Write-Host "Passed $($sample.Name)"
+} finally {
+    $env:PATH = $path
 }
