@@ -85,7 +85,9 @@ try {
     try {
         & "$msys/usr/bin/bash.exe" --noprofile --norc ./build-native.sh $version $Jobs
         if ($LASTEXITCODE) { throw "FFmpeg build failed (exit $LASTEXITCODE)." }
-        # Execute in isolation from the compiler's DLLs.
+        # Start each tool from the assembled folder, outside the MSYS2 shell whose PATH held the compiler's DLLs.
+        # PATH is left as it is here, so a library that the folder lacks can still load from another program's
+        # folder. test/Test-Package.ps1 runs the tools with PATH cut down to the system folder.
         foreach ($name in 'ffmpeg', 'ffprobe') {
             & "./native/$name.exe" -hide_banner -version
             if ($LASTEXITCODE) { throw "$name failed to start from the assembled runtime (exit $LASTEXITCODE)." }
