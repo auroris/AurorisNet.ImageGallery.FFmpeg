@@ -21,6 +21,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: pwsh
@@ -30,14 +34,16 @@ env:
   DOTNET_NOLOGO: '1'
 
 jobs:
-  build:
+  # Runs the code of the repository, its tests and its dependencies, so it can only read the repository.
+  pack:
     name: Build and test the package
     # The native build runs MSYS2 and MinGW-w64, and the test runs the Windows executables it made.
     runs-on: windows-2022
     timeout-minutes: 60
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      ffmpeg: ${{ steps.version.outputs.ffmpeg }}
+      versions: ${{ steps.version.outputs.version }}
+      checksums: ${{ steps.files.outputs.checksums }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,43 +72,43 @@ jobs:
           "version=$($spec.package.metadata.version)" >> $env:GITHUB_OUTPUT
           "ffmpeg=$($inputs.ffmpeg.version)" >> $env:GITHUB_OUTPUT
 
-      # A dry run ends here, with the files a release of this commit would publish.
-      - name: Keep the tested package and the matching sources
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # The GPL asks that the source travels with the binaries, so every release names its source archive.
+      - name: Write the release notes
+        id: notes
+        env:
+          FFMPEG_VERSION: ${{ steps.version.outputs.ffmpeg }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          $notes = "FFmpeg $env:FFMPEG_VERSION for Windows x64, built with x264, dav1d and zlib. ``ffmpeg-$env:FFMPEG_VERSION-sources.zip`` holds the sources and build scripts of the binaries in this package."
+          if ($env:RELEASE_NOTES) { $notes = "$env:RELEASE_NOTES`n`n$notes" }
+          "notes<<END_OF_NOTES`n$notes`nEND_OF_NOTES" >> $env:GITHUB_OUTPUT
+
+      - name: Hand the packages over to the publish job
+        id: files
+        uses: auroris/AurorisNet.Build/actions/hand-over@main
         with:
-          name: release-files
-          path: |
+          files: |
             artifacts/packages/*.nupkg
             artifacts/ffmpeg-*-sources.zip
-          if-no-files-found: error
-          retention-days: 7
 
+  # Holds the rights to publish. So it runs only the shared publishing steps, on the files that the pack job handed over,
+  # and none of the code of the repository or its dependencies. A dry run ends before it, with those files as an artifact
+  # of the run.
   publish:
-    name: Publish to nuget.org and GitHub
-    needs: build
-    if: ${{ !inputs.dry-run && github.ref == 'refs/heads/main' }}
+    name: Publish
+    needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' && !inputs.dry-run && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
-    concurrency:
-      group: release
-      cancel-in-progress: false
+      attestations: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-files
-          path: artifacts
-
-      # The GPL asks that the source travels with the binaries, so every release names its source archive.
       - name: Publish
         uses: auroris/AurorisNet.Build/actions/publish@main
         with:
-          versions: ${{ needs.build.outputs.version }}
-          packages: artifacts/packages
-          assets: artifacts/ffmpeg-*-sources.zip
-          notes: |
-            ${{ inputs.notes }}
-
-            FFmpeg ${{ needs.build.outputs.ffmpeg }} for Windows x64, built with x264, dav1d and zlib. `ffmpeg-${{ needs.build.outputs.ffmpeg }}-sources.zip` holds the sources and build scripts of the binaries in this package.
+          versions: ${{ needs.pack.outputs.versions }}
+          checksums: ${{ needs.pack.outputs.checksums }}
+          attest: 'true'
+          notes: ${{ needs.pack.outputs.notes }}
