@@ -1,6 +1,6 @@
 # Developing
 
-Requires Windows x64, PowerShell 7.4+, and the .NET 10 SDK.
+Requires Windows x64, PowerShell 7.4+, and the .NET 11 SDK.
 
 ```powershell
 ./build/Build-Native.ps1

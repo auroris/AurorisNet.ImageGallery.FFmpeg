@@ -48,7 +48,7 @@ dotnet publish "$testDir/Consumer.csproj" --no-restore --disable-build-servers -
 
 # The package copies its files to the build output as well as to the publish output.
 $expected = Get-ChildItem -File -LiteralPath "$root/artifacts/native/win-x64"
-foreach ($output in 'publish/ffmpeg', 'bin/Release/net10.0/ffmpeg') {
+foreach ($output in 'publish/ffmpeg', 'bin/Release/net11.0/ffmpeg') {
     $actual = Get-ChildItem -File -LiteralPath (Join-Path $testDir $output)
     if (Compare-Object $expected.Name $actual.Name) { throw "The files in $output differ from the native build." }
     foreach ($file in $expected) {
